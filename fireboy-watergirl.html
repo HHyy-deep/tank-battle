@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>森林冰火人 - Fireboy & Watergirl</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #0a0a0a;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+#wrapper { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#header {
+  display: flex; gap: 20px; align-items: center;
+  background: rgba(255,255,255,0.06); padding: 10px 24px;
+  border-radius: 10px; color: #fff; font-size: 15px;
+}
+#header .panel { text-align: center; min-width: 80px; }
+#header .panel .val { font-size: 22px; font-weight: bold; }
+#header .fire { color: #ff6b35; }
+#header .water { color: #4da6ff; }
+#header .lvl { color: #ffd700; }
+#game-box {
+  position: relative; border: 3px solid #333;
+  border-radius: 6px; box-shadow: 0 0 40px rgba(100,150,255,0.2);
+}
+canvas { display: block; }
+#overlay {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+  display: flex; flex-direction: column; justify-content: center;
+  align-items: center; background: rgba(0,0,0,0.8);
+}
+#overlay.hide { display: none; }
+#overlay h1 { font-size: 44px; letter-spacing: 3px; margin-bottom: 6px; }
+#overlay h1 .f { color: #ff6b35; } #overlay h1 .w { color: #4da6ff; }
+#overlay .sub { color: #aaa; font-size: 15px; margin-bottom: 20px; }
+#overlay .keys { color: #ccc; font-size: 14px; line-height: 1.8; }
+#overlay .keys span { display: inline-block; background: #333; padding: 3px 10px; border-radius: 4px; margin: 0 4px; }
+.f-key { color: #ff6b35; } .w-key { color: #4da6ff; }
+#overlay .msg { color: #fff; font-size: 26px; margin: 12px 0; }
+#overlay .btn {
+  margin-top: 16px; padding: 10px 30px; font-size: 16px;
+  background: #ffd700; color: #222; border: none; border-radius: 6px;
+  cursor: pointer; font-weight: bold; letter-spacing: 1px;
+}
+#overlay .btn:hover { background: #ffed4a; }
+.p-fire { color: #ff6b35; } .p-water { color: #4da6ff; }
+</style>
+</head>
+<body>
+<div id="wrapper">
+  <div id="header">
+    <div class="panel fire">🔥 火人<br><span class="val" id="fire-score">0</span></div>
+    <div class="panel water">💧 冰人<br><span class="val" id="water-score">0</span></div>
+    <div class="panel lvl">🎯 关卡<br><span class="val" id="level-num">1</span></div>
+  </div>
+  <div id="game-box">
+    <canvas id="c"></canvas>
+    <div id="overlay">
+      <h1><span class="f">火</span>与<span class="w">冰</span></h1>
+      <div class="sub">Fireboy & Watergirl</div>
+      <div class="keys">
+        <span class="f-key">← ↑ →</span> 控制火人 &nbsp;&nbsp;
+        <span class="w-key">A W D</span> 控制冰人
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==================== 森林冰火人 - Fireboy & Watergirl ====================
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+
+const TILE = 40;
+const COLS = 20;
+const ROWS = 15;
+const W = COLS * TILE;
+const H = ROWS * TILE;
+canvas.width = W;
+canvas.height = H;
+
+// Tile types
+const EMPTY = 0, PLATFORM = 1, LAVA = 2, WATER = 3, GREEN = 4;
+const DIAMOND_RED = 5, DIAMOND_BLUE = 6, DOOR_RED = 7, DOOR_BLUE = 8;
+
+const GRAVITY = 1400;
+const MOVE_SPEED = 220;
+const JUMP_VEL = -460;
+
+// Parse level from strings
+function parseLevel(rows) {
+  const map = [];
+  const diamonds = { red: 0, blue: 0 };
+  let fireSpawn = { x: 1, y: 1 }, waterSpawn = { x: 18, y: 1 };
+  for (let r = 0; r < ROWS; r++) {
+    const line = rows[r] || '';
+    for (let c = 0; c < COLS; c++) {
+      const ch = line[c] || ' ';
+      let tile = EMPTY;
+      switch (ch) {
+        case '#': tile = PLATFORM; break;
+        case 'F': tile = LAVA; break;
+        case 'W': tile = WATER; break;
+        case 'G': tile = GREEN; break;
+        case 'r': tile = DIAMOND_RED; diamonds.red++; break;
+        case 'b': tile = DIAMOND_BLUE; diamonds.blue++; break;
+        case 'R': tile = DOOR_RED; break;
+        case 'B': tile = DOOR_BLUE; break;
+        case '1': fireSpawn = { x: c * TILE + 5, y: r * TILE }; break;
+        case '2': waterSpawn = { x: c * TILE + 5, y: r * TILE }; break;
+        default: tile = EMPTY;
+      }
+      map.push(tile);
+    }
+  }
+  return { map, diamonds, fireSpawn, waterSpawn };
+}
+
+// ---- Level definitions (20 cols x 15 rows) ----
+// #=platform F=lava W=water G=green r=redDiamond b=blueDiamond
+// R=redDoor B=blueDoor 1=fireSpawn 2=waterSpawn
+const LEVELS = [
+  // Level 1 - Getting Started
+  parseLevel([
+    '                    ',
+    ' 1                2  ',
+    '       r  b          ',
+    '      #######        ',
+    '                    ',
+    '    r   FFF   b     ',
+    '   ###  FFF  ###    ',
+    '             r      ',
+    '     WWWW       ### ',
+    '     WWWW           ',
+    ' ##########   ####  ',
+    '                    ',
+    '  b   FFF      r    ',
+    '#####FFFF##### ###  ',
+    '     FFFFR  B       ',
+  ]),
+  // Level 2 - Cross Paths
+  parseLevel([
+    '                    ',
+    ' 1       r        2  ',
+    '  #####      #####  ',
+    '       b    r       ',
+    '       ##########   ',
+    '  r          b      ',
+    '#####  WWWW   ##### ',
+    '       WWWW         ',
+    '    ##      ##      ',
+    '    ## FFFF ##      ',
+    ' b      FFFF    r   ',
+    '########FFFF####### ',
+    '                    ',
+    '   ##  GGGG  ##     ',
+    '   ##R GGGG B##     ',
+  ]),
+  // Level 3 - The Gauntlet
+  parseLevel([
+    '                    ',
+    ' 1     r   b      2  ',
+    '  ###   #   #  ###  ',
+    '        #   #       ',
+    '   r   FFFFF   b    ',
+    '  ###  FFFFF  ###   ',
+    '       FFFFF        ',
+    '  b    WWWWW    r   ',
+    ' ###   WWWWW   ###  ',
+    '    #         #     ',
+    '    #   GGG   #     ',
+    ' r  #  GGGGG  #  b  ',
+    '####  #######  #### ',
+    '         R B        ',
+    '####################',
+  ]),
+];
+
+// ---- Game State ----
+let mapData, tiles, totalRedDiamonds, totalBlueDiamonds;
+let fireboy, watergirl;
+let particles = [];
+let levelIdx = 0;
+let fireDiamonds = 0, waterDiamonds = 0;
+let gameState = 'title'; // 'title' | 'playing' | 'win' | 'levelComplete'
+let levelCompleteTimer = 0;
+let frameCount = 0;
+let keys = {};
+
+// ---- Player Class ----
+class Player {
+  constructor(x, y, color, accent, name) {
+    this.x = x; this.y = y;
+    this.width = 28; this.height = 36;
+    this.vx = 0; this.vy = 0;
+    this.color = color;
+    this.accent = accent;
+    this.name = name;
+    this.grounded = false;
+    this.alive = true;
+    this.atDoor = false;
+    this.facingRight = true;
+    this.walkFrame = 0;
+  }
+  get cx() { return this.x + this.width / 2; }
+  get cy() { return this.y + this.height / 2; }
+  get left() { return this.x; }
+  get right() { return this.x + this.width; }
+  get top() { return this.y; }
+  get bottom() { return this.y + this.height; }
+
+  getTile(col, row) {
+    if (col < 0 || col >= COLS || row < 0 || row >= ROWS) return PLATFORM; // boundary is solid
+    return tiles[row * COLS + col];
+  }
+
+  update(dt) {
+    if (!this.alive) return;
+
+    // Gravity
+    this.vy += GRAVITY * dt;
+    if (this.vy > 800) this.vy = 800; // terminal velocity
+
+    // Move X
+    this.x += this.vx * dt;
+    // Resolve X collision
+    const checkCols = [
+      Math.floor(this.left / TILE), Math.floor(this.right / TILE),
+      Math.floor((this.left + this.right) / 2 / TILE)
+    ];
+    const checkRows = [
+      Math.floor((this.top + 4) / TILE),
+      Math.floor((this.bottom - 4) / TILE),
+      Math.floor(this.cy / TILE)
+    ];
+    for (const col of checkCols) {
+      for (const row of checkRows) {
+        const t = this.getTile(col, row);
+        if (t === PLATFORM) {
+          const tileLeft = col * TILE;
+          const tileRight = tileLeft + TILE;
+          if (this.right > tileLeft && this.left < tileRight) {
+            if (this.vx > 0) {
+              this.x = tileLeft - this.width;
+            } else if (this.vx < 0) {
+              this.x = tileRight;
+            }
+            this.vx = 0;
+          }
+        }
+      }
+    }
+
+    // Move Y
+    this.y += this.vy * dt;
+    this.grounded = false;
+    // Resolve Y collision
+    const checkRowsY = [
+      Math.floor(this.top / TILE), Math.floor(this.bottom / TILE),
+      Math.floor(this.cy / TILE)
+    ];
+    const checkColsY = [
+      Math.floor((this.left + 3) / TILE), Math.floor((this.right - 3) / TILE),
+      Math.floor(this.cx / TILE)
+    ];
+    for (const row of checkRowsY) {
+      for (const col of checkColsY) {
+        const t = this.getTile(col, row);
+        if (t === PLATFORM) {
+          const tileTop = row * TILE;
+          const tileBottom = tileTop + TILE;
+          if (this.bottom > tileTop && this.top < tileBottom) {
+            if (this.vy > 0) {
+              this.y = tileTop - this.height;
+              this.vy = 0;
+              this.grounded = true;
+            } else if (this.vy < 0) {
+              this.y = tileBottom;
+              this.vy = 0;
+            }
+          }
+        }
+      }
+    }
+
+    // Check hazards - check feet area
+    this.checkHazards();
+
+    // Check diamonds
+    this.checkDiamonds();
+
+    // Check door
+    this.checkDoor();
+
+    // Animation
+    if (Math.abs(this.vx) > 10) {
+      this.walkFrame += dt * 10;
+      this.facingRight = this.vx > 0;
+    } else {
+      this.walkFrame = 0;
+    }
+  }
+
+  checkHazards() {
+    const fx = Math.floor(this.cx / TILE);
+    const fy = Math.floor((this.top + this.height * 0.3) / TILE); // upper body
+    const fyb = Math.floor(this.bottom / TILE); // feet
+
+    for (const row of [fy, fyb]) {
+      for (const col of [Math.floor((this.left + 6) / TILE), Math.floor((this.right - 6) / TILE), fx]) {
+        const t = this.getTile(col, row);
+        if (t === GREEN) { this.die(); return; }
+        if (this.name === 'fire' && t === WATER) { this.die(); return; }
+        if (this.name === 'water' && t === LAVA) { this.die(); return; }
+      }
+    }
+  }
+
+  checkDiamonds() {
+    const fx = Math.floor(this.cx / TILE);
+    const fy = Math.floor(this.cy / TILE);
+    const positions = [[fx, fy], [Math.floor(this.left / TILE), fy], [Math.floor(this.right / TILE), fy],
+                       [fx, Math.floor(this.top / TILE)], [fx, Math.floor(this.bottom / TILE)]];
+
+    for (const [col, row] of positions) {
+      if (col < 0 || col >= COLS || row < 0 || row >= ROWS) continue;
+      const idx = row * COLS + col;
+      const t = tiles[idx];
+      if ((this.name === 'fire' && t === DIAMOND_RED) ||
+          (this.name === 'water' && t === DIAMOND_BLUE)) {
+        tiles[idx] = EMPTY;
+        if (this.name === 'fire') { fireDiamonds++; document.getElementById('fire-score').textContent = fireDiamonds; }
+        else { waterDiamonds++; document.getElementById('water-score').textContent = waterDiamonds; }
+        // Particles
+        for (let i = 0; i < 10; i++) {
+          particles.push(new Particle(col * TILE + TILE/2, row * TILE + TILE/2, this.color));
+        }
+      }
+    }
+  }
+
+  checkDoor() {
+    const fx = Math.floor(this.cx / TILE);
+    const fy = Math.floor(this.cy / TILE);
+    for (const dy of [-1, 0, 1]) {
+      for (const dx of [-1, 0, 1]) {
+        const col = fx + dx, row = fy + dy;
+        if (col < 0 || col >= COLS || row < 0 || row >= ROWS) continue;
+        const t = tiles[row * COLS + col];
+        if ((this.name === 'fire' && t === DOOR_RED) ||
+            (this.name === 'water' && t === DOOR_BLUE)) {
+          this.atDoor = true;
+          return;
+        }
+      }
+    }
+    this.atDoor = false;
+  }
+
+  die() {
+    if (!this.alive) return;
+    this.alive = false;
+    for (let i = 0; i < 20; i++) {
+      particles.push(new Particle(this.cx, this.cy, this.color, true));
+    }
+    // Respawn after delay
+    setTimeout(() => respawnPlayers(), 400);
+  }
+
+  draw(ctx) {
+    if (!this.alive) return;
+    ctx.save();
+    const cx = this.cx, cy = this.cy;
+    ctx.translate(cx, cy);
+    if (!this.facingRight) ctx.scale(-1, 1);
+
+    const w = this.width, h = this.height;
+    const hw = w / 2, hh = h / 2;
+
+    // Body
+    const grad = ctx.createLinearGradient(0, -hh, 0, hh);
+    grad.addColorStop(0, this.color);
+    grad.addColorStop(1, this.accent);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    // Rounded rectangle body
+    const r = 6;
+    ctx.moveTo(-hw + r, -hh);
+    ctx.lineTo(hw - r, -hh); ctx.arcTo(hw, -hh, hw, -hh + r, r);
+    ctx.lineTo(hw, hh - 8 - r); ctx.arcTo(hw, hh - 8, hw - r, hh - 8, r);
+    ctx.lineTo(-hw + r, hh - 8); ctx.arcTo(-hw, hh - 8, -hw, hh - 8 - r, r);
+    ctx.lineTo(-hw, -hh + r); ctx.arcTo(-hw, -hh, -hw + r, -hh, r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Head
+    const headY = -hh - 4;
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.arc(0, headY, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#222';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Eyes
+    const eyeX = 3 * (this.facingRight ? 1 : -1);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(eyeX, headY - 1, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath();
+    ctx.arc(eyeX + 1, headY - 1, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crown / flame or droplet
+    if (this.name === 'fire') {
+      // Flame crown
+      ctx.fillStyle = '#ff4400';
+      for (let i = 0; i < 3; i++) {
+        const fx = -8 + i * 8;
+        const fy = headY - 10 + Math.sin(frameCount * 0.15 + i) * 3;
+        ctx.beginPath();
+        ctx.moveTo(fx - 4, headY);
+        ctx.quadraticCurveTo(fx, fy, fx + 4, headY);
+        ctx.fill();
+      }
+    } else {
+      // Droplet crown
+      ctx.fillStyle = '#88ccff';
+      for (let i = 0; i < 3; i++) {
+        const dx = -8 + i * 8;
+        const dy = headY - 8 + Math.sin(frameCount * 0.12 + i) * 2;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 4, Math.PI, 0);
+        ctx.fill();
+      }
+    }
+
+    // Legs animation
+    const legSpread = this.grounded ? Math.sin(this.walkFrame) * 5 : 2;
+    ctx.fillStyle = this.accent;
+    ctx.fillRect(-hw + 5, hh - 12, 6, 8 + (this.grounded ? 0 : 2));
+    ctx.fillRect(hw - 11, hh - 12, 6, 8 + (this.grounded ? 0 : 2));
+    // Animated feet
+    ctx.fillStyle = '#222';
+    ctx.fillRect(-hw + 3 + legSpread, hh - 3, 10, 4);
+    ctx.fillRect(hw - 13 - legSpread, hh - 3, 10, 4);
+
+    ctx.restore();
+  }
+}
+
+// ---- Particle ----
+class Particle {
+  constructor(x, y, color, big = false) {
+    this.x = x; this.y = y;
+    this.vx = (Math.random() - 0.5) * (big ? 250 : 120);
+    this.vy = (Math.random() - 1) * (big ? 300 : 180);
+    this.life = 1;
+    this.decay = 0.02 + Math.random() * 0.04;
+    this.color = color;
+    this.size = big ? (2 + Math.random() * 5) : (1 + Math.random() * 3);
+  }
+  update(dt) {
+    this.vy += GRAVITY * 0.5 * dt;
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.life -= this.decay;
+  }
+  get alive() { return this.life > 0; }
+  draw(ctx) {
+    ctx.fillStyle = this.color;
+    ctx.globalAlpha = this.life;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---- Game Functions ----
+function loadLevel(idx) {
+  const lv = LEVELS[idx];
+  tiles = [...lv.map];
+  totalRedDiamonds = lv.diamonds.red;
+  totalBlueDiamonds = lv.diamonds.blue;
+  fireDiamonds = 0;
+  waterDiamonds = 0;
+  particles = [];
+  levelCompleteTimer = 0;
+
+  fireboy = new Player(lv.fireSpawn.x, lv.fireSpawn.y, '#ff6b35', '#cc3300', 'fire');
+  watergirl = new Player(lv.waterSpawn.x, lv.waterSpawn.y, '#4da6ff', '#0055cc', 'water');
+
+  document.getElementById('fire-score').textContent = '0';
+  document.getElementById('water-score').textContent = '0';
+  document.getElementById('level-num').textContent = idx + 1;
+  overlay.classList.add('hide');
+  gameState = 'playing';
+}
+
+function respawnPlayers() {
+  const lv = LEVELS[levelIdx];
+  particles = [];
+  fireDiamonds = 0;
+  waterDiamonds = 0;
+  document.getElementById('fire-score').textContent = '0';
+  document.getElementById('water-score').textContent = '0';
+  // Restore diamonds in map
+  loadLevel(levelIdx);
+}
+
+function checkLevelComplete() {
+  if (gameState !== 'playing') return;
+  if (fireboy.atDoor && watergirl.atDoor) {
+    gameState = 'levelComplete';
+    levelCompleteTimer = 1.5;
+    // Celebration particles
+    for (let i = 0; i < 40; i++) {
+      particles.push(new Particle(fireboy.cx, fireboy.cy, '#ff6b35', true));
+      particles.push(new Particle(watergirl.cx, watergirl.cy, '#4da6ff', true));
+    }
+  }
+}
+
+function nextLevel() {
+  levelIdx++;
+  if (levelIdx >= LEVELS.length) {
+    gameState = 'win';
+    overlay.classList.remove('hide');
+    overlay.innerHTML = `
+      <h1><span class="f">🎉</span> 恭喜通关 <span class="w">🎉</span></h1>
+      <div class="msg">森林冰火人成功逃离!</div>
+      <button class="btn" onclick="restartGame()">重新开始</button>
+    `;
+  } else {
+    loadLevel(levelIdx);
+  }
+}
+
+function restartGame() {
+  levelIdx = 0;
+  loadLevel(0);
+}
+
+// ---- Input ----
+document.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Enter' && gameState === 'win') restartGame();
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space',
+       'KeyW','KeyA','KeyS','KeyD'].includes(e.code)) e.preventDefault();
+});
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function handleInput(dt) {
+  if (!fireboy.alive || !watergirl.alive) {
+    fireboy.vx = 0; watergirl.vx = 0; return;
+  }
+  // Fireboy - Arrow keys
+  if (keys['ArrowLeft']) fireboy.vx = -MOVE_SPEED;
+  else if (keys['ArrowRight']) fireboy.vx = MOVE_SPEED;
+  else fireboy.vx = 0;
+  if (keys['ArrowUp'] && fireboy.grounded) fireboy.vy = JUMP_VEL;
+
+  // Watergirl - WASD
+  if (keys['KeyA']) watergirl.vx = -MOVE_SPEED;
+  else if (keys['KeyD']) watergirl.vx = MOVE_SPEED;
+  else watergirl.vx = 0;
+  if (keys['KeyW'] && watergirl.grounded) watergirl.vy = JUMP_VEL;
+}
+
+// ---- Rendering ----
+function drawTiles() {
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      const t = tiles[row * COLS + col];
+      if (t === EMPTY) continue;
+      const x = col * TILE, y = row * TILE;
+
+      if (t === PLATFORM) {
+        // Stone platform
+        ctx.fillStyle = '#6b5b4a';
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = '#7d6b56';
+        ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+        // Brick lines
+        ctx.strokeStyle = '#5a4a3a';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+        ctx.beginPath();
+        ctx.moveTo(x + TILE/2, y + 2);
+        ctx.lineTo(x + TILE/2, y + TILE - 2);
+        ctx.moveTo(x + 2, y + TILE/2);
+        ctx.lineTo(x + TILE - 2, y + TILE/2);
+        ctx.stroke();
+        // Highlights
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(x + 3, y + 3, TILE - 6, 2);
+        ctx.fillRect(x + 3, y + 3, 2, TILE - 6);
+
+      } else if (t === LAVA) {
+        // Animated lava
+        const flicker = Math.sin(frameCount * 0.1 + col + row) * 0.5 + 0.5;
+        ctx.fillStyle = `rgb(${200 + flicker * 55}, ${40 + flicker * 40}, 0)`;
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = `rgb(255, ${100 + flicker * 100}, 0)`;
+        const bubbleY = y + TILE - (frameCount * 2 + col * 7 + row * 13) % (TILE * 2);
+        ctx.beginPath();
+        ctx.arc(x + TILE/2, bubbleY, 6 + flicker * 3, 0, Math.PI);
+        ctx.fill();
+        ctx.fillStyle = '#ff4400';
+        ctx.fillRect(x, y + TILE - 6, TILE, 6);
+
+      } else if (t === WATER) {
+        // Animated water
+        ctx.fillStyle = '#1a5080';
+        ctx.fillRect(x, y, TILE, TILE);
+        const wave = Math.sin(frameCount * 0.08 + col * 0.8) * 3;
+        ctx.fillStyle = '#2980b9';
+        ctx.beginPath();
+        ctx.moveTo(x, y + TILE/2 + wave);
+        for (let wx = 0; wx <= TILE; wx += 4) {
+          ctx.lineTo(x + wx, y + TILE/2 + wave + Math.sin(frameCount * 0.1 + wx * 0.4) * 3);
+        }
+        ctx.lineTo(x + TILE, y + TILE);
+        ctx.lineTo(x, y + TILE);
+        ctx.fill();
+        // Ripple
+        ctx.fillStyle = 'rgba(150,210,255,0.5)';
+        ctx.beginPath();
+        ctx.arc(x + TILE/2, y + TILE/2, 8 + Math.sin(frameCount*0.05)*4, 0, Math.PI*2);
+        ctx.fill();
+
+      } else if (t === GREEN) {
+        // Green goo
+        ctx.fillStyle = '#2d6a1f';
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = '#4a9e2f';
+        for (let bx = 0; bx < TILE; bx += 12) {
+          for (let by = 0; by < TILE; by += 12) {
+            const bob = Math.sin(frameCount * 0.06 + bx + by) * 2;
+            ctx.beginPath();
+            ctx.arc(x + bx + 6, y + by + 6 + bob, 7, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+      } else if (t === DIAMOND_RED) {
+        drawDiamond(x + TILE/2, y + TILE/2, '#ff4444', '#ffaaaa', 12);
+      } else if (t === DIAMOND_BLUE) {
+        drawDiamond(x + TILE/2, y + TILE/2, '#4488ff', '#aaccff', 12);
+      } else if (t === DOOR_RED) {
+        drawDoor(x, y, '#ff4444', '🔥');
+      } else if (t === DOOR_BLUE) {
+        drawDoor(x, y, '#4488ff', '💧');
+      }
+    }
+  }
+}
+
+function drawDiamond(cx, cy, color, highlight, size) {
+  const float = Math.sin(frameCount * 0.07 + cx) * 2;
+  const gy = cy + float;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx, gy - size);
+  ctx.lineTo(cx + size * 0.8, gy);
+  ctx.lineTo(cx, gy + size);
+  ctx.lineTo(cx - size * 0.8, gy);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Shine
+  ctx.fillStyle = highlight;
+  ctx.beginPath();
+  ctx.arc(cx - 2, gy - 3, 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawDoor(x, y, color, emoji) {
+  ctx.fillStyle = '#333';
+  ctx.fillRect(x, y, TILE, TILE);
+  ctx.fillStyle = color;
+  ctx.fillRect(x + 4, y, TILE - 8, TILE);
+  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.fillRect(x + 4, y, TILE - 8, TILE/2);
+  // Door frame
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + 4, y, TILE - 8, TILE);
+  // Emoji
+  ctx.font = '18px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(emoji, x + TILE/2, y + TILE/2);
+}
+
+function drawBackground() {
+  // Night sky gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#0a0a2e');
+  grad.addColorStop(0.5, '#1a1a3e');
+  grad.addColorStop(1, '#0d1b0d');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Stars
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 50; i++) {
+    const sx = (i * 173 + 50) % W;
+    const sy = (i * 97 + 30) % (H * 0.6);
+    const twinkle = Math.sin(frameCount * 0.03 + i) * 0.5 + 0.5;
+    ctx.globalAlpha = 0.3 + twinkle * 0.7;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+
+  // Ground at bottom
+  ctx.fillStyle = '#1a3a1a';
+  ctx.fillRect(0, H - 8, W, 8);
+}
+
+function drawUI() {
+  if (gameState === 'levelComplete') {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffd700';
+    ctx.font = 'bold 32px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('通关成功!', W/2, H/2 - 10);
+  }
+}
+
+// ---- Game Loop ----
+let lastTime = 0;
+
+function gameLoop(ts) {
+  if (!lastTime) lastTime = ts;
+  let dt = (ts - lastTime) / 1000;
+  lastTime = ts;
+  if (dt > 0.1) dt = 0.1;
+  frameCount++;
+
+  if (gameState === 'playing') {
+    handleInput(dt);
+    fireboy.update(dt);
+    watergirl.update(dt);
+    checkLevelComplete();
+  } else if (gameState === 'levelComplete') {
+    levelCompleteTimer -= dt;
+    fireboy.vx = 0; watergirl.vx = 0;
+    if (levelCompleteTimer <= 0) nextLevel();
+  }
+
+  // Update particles
+  for (const p of particles) p.update(dt);
+  particles = particles.filter(p => p.alive);
+
+  // Render
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  drawTiles();
+
+  // Draw doors last (they're on the map but behind players visually)
+  // Actually doors are drawn in drawTiles. Let me draw players.
+  watergirl.draw(ctx);
+  fireboy.draw(ctx);
+
+  // Particles
+  for (const p of particles) p.draw(ctx);
+
+  drawUI();
+
+  requestAnimationFrame(gameLoop);
+}
+
+// ---- Start ----
+function init() {
+  levelIdx = 0;
+  const lv = LEVELS[0];
+  tiles = [...lv.map];
+  totalRedDiamonds = lv.diamonds.red;
+  totalBlueDiamonds = lv.diamonds.blue;
+  fireDiamonds = 0;
+  waterDiamonds = 0;
+  particles = [];
+  fireboy = new Player(lv.fireSpawn.x, lv.fireSpawn.y, '#ff6b35', '#cc3300', 'fire');
+  watergirl = new Player(lv.waterSpawn.x, lv.waterSpawn.y, '#4da6ff', '#0055cc', 'water');
+  gameState = 'title';
+  document.getElementById('fire-score').textContent = '0';
+  document.getElementById('water-score').textContent = '0';
+  document.getElementById('level-num').textContent = '1';
+  overlay.classList.remove('hide');
+  overlay.innerHTML = `
+    <h1><span class="f">火</span>与<span class="w">冰</span></h1>
+    <div class="sub">Fireboy & Watergirl — 森林冰火人</div>
+    <div class="keys">
+      <span class="f-key">← ↑ →</span> 控制火人 &nbsp;&nbsp;
+      <span class="w-key">A W D</span> 控制冰人<br><br>
+      火人怕水 · 冰人怕火 · 绿色毒液两人都怕<br><br>
+      收集全部钻石并到达各自的门即可过关
+    </div>
+    <button class="btn" onclick="startGame()">开始游戏</button>
+  `;
+
+  function startGame() {
+    loadLevel(0);
+  }
+  window.startGame = startGame;
+  window.restartGame = restartGame;
+
+  requestAnimationFrame(gameLoop);
+}
+
+init();
+</script>
+</body>
+</html>
